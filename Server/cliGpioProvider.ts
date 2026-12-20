@@ -19,6 +19,8 @@ const INPUT_CACHE_MS = 300;
 
 type Output = {
   value: pinState;
+  /** The "off" level for this output; driven before release on shutdown. */
+  offValue: pinState;
   child: ChildProcess | null;
   /** Serialises changes so two set() calls never race on the same line. */
   queue: Promise<void>;
@@ -50,12 +52,21 @@ export class cliGpioProvider implements provider {
 
   async close(): Promise<void> {
     this.closing = true;
-    const all = [...this.outputs.values()];
     await Promise.all(
-      all.map(async (out) => {
+      [...this.outputs.entries()].map(async ([pin, out]) => {
         if (out.restartTimer) clearTimeout(out.restartTimer);
         await out.queue.catch(() => {});
         await this.stopChild(out);
+        // A released line can stay at its last level, so drive it off briefly before letting go.
+        if (out.value !== out.offValue) {
+          out.value = out.offValue;
+          try {
+            await this.startChild(pin, out);
+          } catch (err) {
+            console.error(`[gpio] could not switch GPIO ${pin} off on shutdown: ${(err as Error).message}`);
+          }
+          await this.stopChild(out);
+        }
       })
     );
     this.outputs.clear();
@@ -65,7 +76,7 @@ export class cliGpioProvider implements provider {
     this.checkPin(pin);
     if (this.inputs.has(pin)) throw new Error(`GPIO ${pin} is already an input`);
     if (this.outputs.has(pin)) return;
-    const out: Output = { value: invert(onState), child: null, queue: Promise.resolve(), restartTimer: null, restartFailures: 0 };
+    const out: Output = { value: invert(onState), offValue: invert(onState), child: null, queue: Promise.resolve(), restartTimer: null, restartFailures: 0 };
     this.outputs.set(pin, out);
     await this.enqueue(pin, out, () => this.startChild(pin, out));
   }

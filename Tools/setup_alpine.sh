@@ -8,7 +8,8 @@
 #
 # What it does:
 #   1. Turns on the community repo (libgpiod and i2c-tools live there).
-#   2. Installs nodejs, npm, libgpiod (gpioset/gpioget/gpiomon) and i2c-tools (i2cset/i2cdetect).
+#   2. Installs nodejs (no npm, see below), libgpiod (gpioset/gpioget/gpiomon) and i2c-tools (i2cset/i2cdetect),
+#      and checks that Node really runs JavaScript.
 #   3. Enables I2C: dtparam=i2c_arm=on in /boot/usercfg.txt, i2c-dev in /etc/modules.
 #   4. Lets the gpio and i2c groups use /dev/gpiochip* and /dev/i2c-* (mdev or udev rules).
 #   5. Creates the "garage" system user (no login, no root), in the gpio and i2c groups, home /opt/garage.
@@ -50,11 +51,19 @@ ok "$(grep -E '^[^#]*/community' "$REPOS")"
 # ---------------------------------------------------------------- 2. packages
 say "Packages"
 apk update
-apk add nodejs npm libgpiod i2c-tools
+# No npm: on the original Pi Zero (ARMv6) npm crashes inside V8. The server's packages are plain JS,
+# installed on the build PC and shipped with the build (see TODO step 7).
+apk add nodejs libgpiod i2c-tools
 NODE_VERSION=$(node --version)
 NODE_MAJOR=$(echo "$NODE_VERSION" | sed 's/^v\([0-9]*\).*/\1/')
-ok "node $NODE_VERSION, npm $(npm --version)"
+ok "node $NODE_VERSION"
 [ "$NODE_MAJOR" -ge 22 ] || warn "Node $NODE_VERSION is older than the plan expects (26 on Alpine 3.25)"
+# `node --version` doesn't really start the JS engine; run real code.
+if JS_OUT=$(node -e 'let x = 0; for (let i = 0; i < 100000; i++) x += i; console.log(x)' 2>&1) && [ "$JS_OUT" = "4999950000" ]; then
+    ok "node runs JavaScript"
+else
+    warn "node can't run JavaScript on this CPU: $JS_OUT"
+fi
 
 # ---------------------------------------------------------------- 3. I2C
 say "I2C"

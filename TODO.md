@@ -27,8 +27,9 @@ Done 2026-12-19 (subagent; reviewed). Not type-checked yet, because `Server/node
 - [x] Delete every `/:key/` URL route. The door/light/status logic now lives in `Server/garageService.ts`
       (`getDoors`, `getLights`, `getStatus`, `triggerDoor`, `toggleLight`), ready for the signed routes in step 3.
 - [x] `.gitignore`: `.env.local`, `Client/.env.local`, `Server/devices.json`, `Server/admins.json`, `Server/data/`, `Server/data.dev/`, `Server/dist/`.
-- [ ] Before any future push: keep the real domain out of commits (`.env.local` / secure store only).
-      Checked 2026-12-19: the old key and the domain appear nowhere in the project now.
+- [x] Keep the real domain out of commits (`.env.local` / secure store only). **Standing rule: check before every push.**
+      Checked 2026-12-19 (the old key and the domain appear nowhere in the project) and before each commit on
+      `alpine-security-rebuild` (no domain, home IPs, Wi-Fi details or keys).
 - Leftovers were cleared later: `cors()` was removed in 1e and the Client's `"web"` blocks in 1f.
 
 ## 1. Platform and package updates
@@ -113,10 +114,21 @@ logic exercised with a fake `gpioset`. **Not yet run against the real tools on t
 (`LeftDoor`/`CenterDoor`/`RightDoor`, `FrontLights`).
 - [x] Removed `rpio` from `Server/package.json` (2026-12-19). `gpioProvider.ts`/`i2cProvider.ts` deleted 2026-12-20; no `rpio` left anywhere.
 - [ ] Archive the `JesseRedfield/node-rpio` fork on GitHub (Settings → Danger Zone → Archive), done by you.
-- [x] **Rule: no native dependencies in `Server/`.** The build happens on Windows (`tsc`), and the Pi gets plain JS plus `npm ci --omit=dev`.
-      Checked 2026-12-20: the production tree is pure JS (no `.node`/`binding.gyp`); only dev-only `tsx` → `esbuild` has a native binary.
-- [ ] Run on the Pi: `npm ci --omit=dev`, `GARAGE_UNSIGNED_API=1 node dist/index.js` as `garage`, then status / light toggle / one door
-      press via `curl`, and check that SIGTERM releases GPIO 6 (`gpioinfo` shows it unused) and leaves no `gpioset` behind.
+- [x] **Rule: no native dependencies in `Server/`.** The build happens on Windows (`tsc`), and so does `npm ci --omit=dev`;
+      the Pi gets `dist/` **plus a ready-made `node_modules/`** (68 packages, ~3 MB, pure JS). Checked 2026-12-20: no `.node`/`binding.gyp`
+      in the production tree; only dev-only `tsx` → `esbuild` has a native binary.
+- [x] ⚠️ **npm can't run on the original Pi Zero** (2026-12-20). `npm ci` on the Pi died with a V8 "Fatal error … unreachable code"
+      (SIGTRAP). Plain `node` runs normal JavaScript fine on the ARMv6 CPU; even V8's optimizing compilers apparently never engage in
+      Alpine's armhf build (a hot loop ran equally slowly with and without `--no-opt`/`--no-maglev`). Likely trigger: WebAssembly
+      (npm → Node's built-in fetch/undici → wasm parser); unconfirmed. So **never run npm on the Pi**. `setup_alpine.sh` no longer
+      installs npm and now checks that Node really runs JS. Fallback if the server ever hits the same crash: `node --jitless`
+      (works, ~2× slower on a hot loop; fine for this server).
+- [x] **First run on the Pi: lights only** (2026-12-20). The test config had no doors (I2C never touched) and used port 9123 (out of
+      NPM's reach while unauthenticated). `GARAGE_UNSIGNED_API=1 GARAGE_CONFIG=config.lights-test.json node dist/index.js` as
+      `garage`, no `--jitless`. `GET /api/status` and `POST /api/lights/FrontLights/toggle` switched the front lights on and off.
+  - Shutdown now drives each GPIO output to its off level before releasing it (a released libgpiod line can stay at its last level).
+    Not yet re-tested on the Pi.
+- [ ] Door press through the server on the Pi (one door, door clear), and a SIGTERM check that leaves no `gpioset` behind.
 - [x] `cliGpioProvider.ts` (libgpiod 2.x) (2026-12-20; inputs poll `gpioget` with a 300 ms cache, no `gpiomon`; output `gpioset`
       children are serialised per pin, auto-restarted after an unexpected exit, released on SIGTERM/SIGINT):
   - **Input (door sensor, GPIO 17):** `gpioget -c gpiochip0 17`, or one long-running `gpiomon -c gpiochip0 17`
@@ -398,7 +410,8 @@ Path: phone → `https://garage.<domain>` → **Nginx Proxy Manager** (Let's Enc
   - Optional: fail2ban on sshd as well.
       Nothing on the Pi is forwarded directly from the router.
 - [ ] Optional: fail2ban on the auth-failure log.
-- [ ] Deploy script from Windows: build `dist/`, copy it plus `package*.json` over SSH, `npm ci --omit=dev` on the Pi, restart the service.
+- [ ] Deploy script from Windows: build `dist/`, run `npm ci --omit=dev` into a staging folder **on Windows** (npm crashes on the
+      Pi Zero, see 1d), copy `dist/`, `node_modules/`, `package*.json` and the config over SSH, `chown -R garage:garage`, restart the service.
 - [ ] Update the README for the Alpine setup, pairing and dev workflow.
 
 ## 8. Tests
