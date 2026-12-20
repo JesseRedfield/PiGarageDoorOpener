@@ -128,3 +128,11 @@ dist
 .yarn/build-state.yml
 .yarn/install-state.gz
 .pnp.*
+# Local secrets / runtime state (never commit)
+.env.local
+Client/.env.local
+Server/devices.json
+Server/admins.json
+Server/data/
+Server/data.dev/
+Server/dist/

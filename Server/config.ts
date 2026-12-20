@@ -27,7 +27,6 @@ export class Configuration {
   garageDoors: GarageDoor[] = [];
   lights: Light[] = [];
   port: number = 80;
-  apiKey: string = "";
 
   save(path: string): void {
     fs.writeFileSync(path, JSON.stringify(this), "utf-8");
@@ -41,6 +40,5 @@ export class Configuration {
     this.garageDoors = configuration.garageDoors;
     this.lights = configuration.lights;
     this.port = configuration.port;
-    this.apiKey = configuration.apiKey;
   }
 }

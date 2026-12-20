@@ -1,9 +1,9 @@
 import express from "express";
-import * as path from "path";
 import { Configuration } from "./config";
 import { pinState, providerType, IProviderDictionary } from "./provider";
 import { i2cProvider } from "./i2cProvider";
 import { gpioProvider } from "./gpioProvider";
+import { GarageService } from "./garageService";
 const rpio = require("rpio");
 const cors = require("cors");
 
@@ -11,7 +11,6 @@ async function main() {
   /// LOAD CONFIGURATION
   const config = new Configuration();
   config.load("config.json");
-  const HTML_PATH = path.resolve(__dirname, "Client");
 
   /// CONFIGURE RPIO
   rpio.init({
@@ -43,182 +42,21 @@ async function main() {
     providers[light.provider]?.enable_write_pin(light.pin, light.triggerState);
   });
 
+  // Hardware logic (doors/lights); wired to signed routes in a later step.
+  const garage = new GarageService(config, providers);
+  void garage;
+
   /// STARTUP EXPRESS
   var app = express();
   app.use(cors());
-  app.use(express.static(HTML_PATH));
 
-  /// DOORS
-  app.get("/api/doors/:key", async (req, res) => {
-    try {
-      if (req.params?.key != config.apiKey) {
-        res.status(403);
-        res.send("Access Denied");
-        return;
-      }
-
-      const doors = config.garageDoors.map((door) => {
-        return {
-          name: door.doorName,
-          description: door.doorDescription,
-          isOpen:
-            providers[door.inputProvider]?.get(door.inputPin) ===
-            door.inputOpenDoorState,
-        };
-      });
-
-      res.status(200);
-      res.contentType("json");
-      res.send(JSON.stringify(doors));
-    } catch (ex) {
-      res.status(500);
-      res.contentType("json");
-      res.send(JSON.stringify(ex));
-    }
+  // No routes yet: signed per-device /api/* routes and the /admin panel
+  // are added in later steps. Everything else is 404.
+  app.use((req, res) => {
+    res.status(404).send("Not Found");
   });
 
-  app.get("/api/trigger/:key/:doorName", async (req, res) => {
-    try {
-      if (req.params?.key != config.apiKey) {
-        res.status(403);
-        res.send("Access Denied");
-        return;
-      }
-      const door = config.garageDoors.find(
-        (door) =>
-          door.doorName.toLowerCase() === req.params?.doorName.toLowerCase()
-      );
-
-      if (door) {
-        providers[door.outputProvider]?.set(
-          door.outputPin,
-          door.outputTriggerState
-        );
-        rpio.msleep(1000);
-        providers[door.outputProvider]?.set(
-          door.outputPin,
-          door.outputTriggerState == pinState.HIGH
-            ? pinState.LOW
-            : pinState.HIGH
-        );
-
-        res.status(200);
-        res.contentType("json");
-        res.send(JSON.stringify(`Door: ${req.params?.doorName} Triggered`));
-      } else {
-        res.status(400);
-        res.contentType("json");
-        res.send(JSON.stringify(`Door: ${req.params?.doorName} Not Found`));
-      }
-    } catch (ex) {
-      res.status(500);
-      res.contentType("json");
-      res.send(JSON.stringify(ex));
-    }
-  });
-
-  app.get("/api/lights/:key", async (req, res) => {
-    try {
-      if (req.params?.key != config.apiKey) {
-        res.status(403);
-        res.send("Access Denied");
-        return;
-      }
-
-      const lights = config.lights.map((light) => {
-        return {
-          name: light.lightName,
-          description: light.lightDescription,
-          isOn:
-            providers[light.provider]?.get(light.pin) === light.triggerState,
-        };
-      });
-
-      res.status(200);
-      res.contentType("json");
-      res.send(JSON.stringify(lights));
-    } catch (ex) {
-      res.status(500);
-      res.contentType("json");
-      res.send(JSON.stringify(ex));
-    }
-  });
-
-  app.get("/api/switch/:key/:lightName", async (req, res) => {
-    try {
-      if (req.params?.key != config.apiKey) {
-        res.status(403);
-        res.send("Access Denied");
-        return;
-      }
-      const light = config.lights.find(
-        (light) =>
-          light.lightName.toLowerCase() === req.params?.lightName.toLowerCase()
-      );
-
-      if (light) {
-        const newVal =
-          providers[light.provider]?.get(light.pin) == pinState.LOW
-            ? pinState.HIGH
-            : pinState.LOW;
-
-        providers[light.provider]?.set(light.pin, newVal);
-
-        res.status(200);
-        res.contentType("json");
-        res.send(JSON.stringify(`Light: ${req.params?.lightName} Triggered`));
-      } else {
-        res.status(400);
-        res.contentType("json");
-        res.send(JSON.stringify(`Light: ${req.params?.lightName} Not Found`));
-      }
-    } catch (ex) {
-      res.status(500);
-      res.contentType("json");
-      res.send(JSON.stringify(ex));
-    }
-  });
-
-  app.get("/api/status/:key", async (req, res) => {
-    try {
-      if (req.params?.key != config.apiKey) {
-        res.status(403);
-        res.send("Access Denied");
-        return;
-      }
-
-      const doors = config.garageDoors.map((door) => {
-        return {
-          type: "door",
-          name: door.doorName,
-          description: door.doorDescription,
-          isOpen:
-            providers[door.inputProvider]?.get(door.inputPin) ===
-            door.inputOpenDoorState,
-        };
-      });
-
-      const lights = config.lights.map((light) => {
-        return {
-          type: "light",
-          name: light.lightName,
-          description: light.lightDescription,
-          isOn:
-            providers[light.provider]?.get(light.pin) === light.triggerState,
-        };
-      });
-      res.status(200);
-      res.contentType("json");
-      res.send(JSON.stringify([...doors, ...lights]));
-    } catch (ex) {
-      res.status(500);
-      res.contentType("json");
-      res.send(JSON.stringify(ex));
-    }
-  });
-  console.log(
-    `Listening on Port ${config.port} hosting files from path ${HTML_PATH}`
-  );
+  console.log(`Listening on Port ${config.port}`);
 
   app.listen(config.port, () => {});
 

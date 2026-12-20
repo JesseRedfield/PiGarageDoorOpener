@@ -1,8 +1,11 @@
 {
   "name": "PiGarageDoorServer",
   "version": "1.0.0",
-  "description": "Garage Door Opener Server, hosting a react app package, and a simple express server api",
+  "description": "Garage Door Opener Server, a simple express server api",
   "main": "index.js",
+  "engines": {
+    "node": "^26.0.0"
+  },
   "scripts": {
     "build": "tsc",
     "start": "node ./dist/index.js"
@@ -19,8 +22,7 @@
   "homepage": "https://github.com/JesseRedfield/PiGarageDoorOpener#readme",
   "dependencies": {
     "cors": "^2.8.5",
-    "express": "^4.17.3",
-    "rpio": "github:JesseRedfield/node-rpio"
+    "express": "^4.17.3"
   },
   "devDependencies": {
     "@types/express": "^4.17.13",
