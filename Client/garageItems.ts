@@ -1,12 +1,14 @@
+// Shapes returned by GET /api/status. Keep in step with DoorStatus / LightStatus in Server/garageService.ts.
+
 export type GarageDoor = {
-  type: string;
+  type: "door";
   name: string;
   description: string;
   isOpen: boolean;
 };
 
 export type Light = {
-  type: string;
+  type: "light";
   name: string;
   description: string;
   isOn: boolean;

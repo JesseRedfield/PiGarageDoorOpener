@@ -1,10 +1,16 @@
-import { StyleSheet, Text, View, Dimensions } from "react-native";
+import { StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import React from "react";
 
 export default function TitleBar() {
+  const { width } = useWindowDimensions();
+
   return (
-    <View style={styles.container}>
-      <Text numberOfLines={1} adjustsFontSizeToFit style={styles.text}>
+    <View style={[styles.container, { height: 0.12 * width }]}>
+      <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        style={[styles.text, { fontSize: 0.1 * width }]}
+      >
         Door Opener
       </Text>
     </View>
@@ -13,7 +19,6 @@ export default function TitleBar() {
 
 const styles = StyleSheet.create({
   container: {
-    height: 0.12 * Dimensions.get("window").width,
     backgroundColor: "#1B8E99",
     alignItems: "center",
     justifyContent: "center",
@@ -21,7 +26,6 @@ const styles = StyleSheet.create({
   text: {
     color: "#fff",
     textAlign: "center",
-    fontSize: 0.1 * Dimensions.get("window").width,
     width: "100%",
   },
 });

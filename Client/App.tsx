@@ -1,59 +1,27 @@
-import { StyleSheet, Dimensions, View, StatusBar } from "react-native";
-import TitleBar from "./TitleBar";
+import { StyleSheet } from "react-native";
+import { StatusBar } from "expo-status-bar";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import React from "react";
+import TitleBar from "./TitleBar";
 import GarageItemContainer from "./GarageItemContainer";
 
-function debounce(fn: () => void, ms: number) {
-  let timer: number | null = null;
-
-  return () => {
-    if (timer) clearTimeout(timer);
-
-    timer = setTimeout((_) => {
-      timer = null;
-
-      fn();
-    }, ms);
-  };
-}
-
+// Android 15+ draws apps edge-to-edge, so the status bar no longer takes a background colour.
+// The safe-area view keeps the title bar below it; the top inset shows the title bar's colour.
 export default function App() {
-  const [dimensions, setDimensions] = React.useState({
-    height: Dimensions.get("window").height,
-    width: Dimensions.get("window").width,
-  });
-
-  React.useEffect(() => {
-    const debouncedHandleResize = debounce(function handleResize() {
-      setDimensions({
-        height: Dimensions.get("window").height,
-        width: Dimensions.get("window").width,
-      });
-    }, 1000);
-
-    Dimensions.addEventListener("change", debouncedHandleResize);
-
-    return () => {
-      Dimensions.removeEventListener("change", debouncedHandleResize);
-    };
-  });
-
   return (
-    <View style={styles.container}>
-      <StatusBar
-        backgroundColor="#1B8E99"
-        barStyle="light-content"
-        hidden={false}
-      />
-      <TitleBar />
-      <GarageItemContainer />
-    </View>
+    <SafeAreaProvider>
+      <StatusBar style="light" />
+      <SafeAreaView style={styles.container} edges={["top", "left", "right"]}>
+        <TitleBar />
+        <GarageItemContainer />
+      </SafeAreaView>
+    </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#FF2629",
+    backgroundColor: "#1B8E99",
   },
 });
