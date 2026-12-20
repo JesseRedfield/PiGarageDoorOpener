@@ -1,66 +1,130 @@
-import express from "express";
+import express, { NextFunction, Request, Response } from "express";
+import helmet from "helmet";
+import { rateLimit } from "express-rate-limit";
 import { Configuration } from "./config";
-import { pinState, providerType, IProviderDictionary } from "./provider";
-import { i2cProvider } from "./i2cProvider";
-import { gpioProvider } from "./gpioProvider";
+import { HardwareMode, invert, providerType, IProviderDictionary } from "./provider";
+import { cliI2cProvider } from "./cliI2cProvider";
+import { cliGpioProvider } from "./cliGpioProvider";
+import { mockProvider } from "./mockProvider";
 import { GarageService } from "./garageService";
-const rpio = require("rpio");
-const cors = require("cors");
+
+/** `--mock` flag > GARAGE_HARDWARE env var > config.json "hardware" > "cli". */
+function resolveHardware(config: Configuration): HardwareMode {
+  if (process.argv.includes("--mock")) return "mock";
+  const env = process.env.GARAGE_HARDWARE;
+  if (env !== undefined && env !== "") {
+    if (env !== "cli" && env !== "mock") throw new Error(`GARAGE_HARDWARE must be "cli" or "mock", got "${env}"`);
+    return env;
+  }
+  return config.hardware;
+}
+
+function makeProviders(config: Configuration, hardware: HardwareMode): IProviderDictionary {
+  if (hardware === "mock") {
+    return {
+      [providerType.gpio]: new mockProvider(providerType.gpio),
+      [providerType.i2c]: new mockProvider(providerType.i2c),
+    };
+  }
+  return {
+    [providerType.gpio]: new cliGpioProvider(config.tools.gpioset, config.tools.gpioget),
+    [providerType.i2c]: new cliI2cProvider(config.tools.i2cset, config.i2c.bus, config.i2c.address),
+  };
+}
+
+/** Logs and carries on, so one bad line doesn't keep the rest of the server down. */
+async function tryStep(what: string, step: () => Promise<void>) {
+  try {
+    await step();
+  } catch (err) {
+    console.error(`[startup] ${what} failed: ${(err as Error).message}`);
+  }
+}
 
 async function main() {
   /// LOAD CONFIGURATION
   const config = new Configuration();
-  config.load("config.json");
+  config.load(process.env.GARAGE_CONFIG || "config.json");
+  const hardware = resolveHardware(config);
+  console.log(`Hardware: ${hardware}`);
 
-  /// CONFIGURE RPIO
-  rpio.init({
-    gpiomem: false /* Use /dev/gpiomem */,
-    mapping: "gpio" /* Use the gpio numbering scheme */,
-    mock: undefined /* Emulate specific hardware in mock mode */,
-    close_on_exit: true /* On node process exit automatically close rpio */,
-  });
+  /// HARDWARE
+  const providers = makeProviders(config, hardware);
+  await providers[providerType.i2c].open();
+  await providers[providerType.gpio].open();
 
-  var providers = {} as IProviderDictionary;
-
-  providers[providerType.i2c] = new i2cProvider();
-  providers[providerType.i2c].open();
-  providers[providerType.gpio] = new gpioProvider();
-  providers[providerType.gpio].open();
-
-  config.garageDoors.forEach((door) => {
-    providers[door.outputProvider]?.enable_write_pin(
-      door.outputPin,
-      door.outputTriggerState
+  for (const door of config.garageDoors) {
+    await tryStep(`door ${door.doorName} output`, () =>
+      providers[door.outputProvider].enable_write_pin(door.outputPin, door.outputTriggerState)
     );
-    providers[door.outputProvider]?.enable_read_pin(
-      door.inputPin,
-      door.inputOpenDoorState
+    await tryStep(`door ${door.doorName} input`, () =>
+      providers[door.inputProvider].enable_read_pin(door.inputPin, door.inputOpenDoorState)
     );
-  });
+  }
+  for (const light of config.lights) {
+    await tryStep(`light ${light.lightName}`, () =>
+      providers[light.provider].enable_write_pin(light.pin, light.triggerState)
+    );
+  }
 
-  config.lights.forEach((light) => {
-    providers[light.provider]?.enable_write_pin(light.pin, light.triggerState);
-  });
-
-  // Hardware logic (doors/lights); wired to signed routes in a later step.
   const garage = new GarageService(config, providers);
-  void garage;
 
-  /// STARTUP EXPRESS
-  var app = express();
-  app.use(cors());
+  /// EXPRESS
+  const app = express();
+  app.use(helmet());
+  app.use(
+    rateLimit({
+      windowMs: 60 * 1000,
+      limit: 120,
+      standardHeaders: "draft-8",
+      legacyHeaders: false,
+    })
+  );
+  app.use(express.json({ limit: "1kb" }));
 
-  // No routes yet: signed per-device /api/* routes and the /admin panel
-  // are added in later steps. Everything else is 404.
-  app.use((req, res) => {
+  // Unsigned API routes: mock hardware only, or explicitly opted in for hand tests on the LAN
+  // (GARAGE_UNSIGNED_API=1). Request signing (step 3) replaces this gate.
+  const unsignedApi = hardware === "mock" || process.env.GARAGE_UNSIGNED_API === "1";
+  if (unsignedApi) {
+    console.warn("WARNING: unsigned /api routes are enabled (no auth). Dev / LAN testing only.");
+
+    app.get("/api/status", async (_req, res) => {
+      res.json(await garage.getStatus());
+    });
+
+    app.post("/api/doors/:name/trigger", async (req: Request<{ name: string }>, res) => {
+      const result = await garage.triggerDoor(req.params.name);
+      if (result === "not_found") res.status(404).json({ error: "No such door" });
+      else res.json({ result });
+    });
+
+    app.post("/api/lights/:name/toggle", async (req: Request<{ name: string }>, res) => {
+      if (await garage.toggleLight(req.params.name)) res.json({ result: "toggled" });
+      else res.status(404).json({ error: "No such light" });
+    });
+  }
+
+  // Everything else is 404.
+  app.use((_req, res) => {
     res.status(404).send("Not Found");
   });
 
-  console.log(`Listening on Port ${config.port}`);
+  // Express 5 forwards rejected promises from async handlers here. Details to the log only.
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    console.error(`[http] ${req.method} ${req.path} failed:`, err);
+    if (!res.headersSent) res.status(500).json({ error: "Internal error" });
+  });
 
-  app.listen(config.port, () => {});
+  const server = app.listen(config.port, (err?: Error) => {
+    if (err) {
+      console.error(`Could not listen on port ${config.port}: ${err.message}`);
+      process.exit(1);
+    }
+    console.log(`Listening on Port ${config.port}`);
+  });
 
-  var intervalID = setInterval(() => {
+  /// LIGHT SCHEDULE (unchanged logic; sunset scheduling replaces it in step 6)
+  const intervalID = setInterval(() => {
     config.lights.forEach((light) => {
       const currentTime = new Date().getHours() * 60 + new Date().getMinutes();
       const onDate = new Date("1970-01-01T" + light.scheduleOn);
@@ -69,30 +133,44 @@ async function main() {
       if (onDate.getHours() && offDate.getHours()) {
         const onTime = onDate.getHours() * 60 + onDate.getMinutes();
         const offTime = offDate.getHours() * 60 + offDate.getMinutes();
+        const output = providers[light.provider];
+        const report = (err: Error) =>
+          console.error(`[schedule] light ${light.lightName} failed: ${err.message}`);
 
         if (onTime < currentTime && offTime > currentTime) {
           if (!light.timerOn) {
-            providers[light.provider]?.set(light.pin, light.triggerState);
             light.timerOn = true;
+            output.set(light.pin, light.triggerState).catch(report);
           }
         } else {
           if (light.timerOn) {
-            providers[light.provider]?.set(
-              light.pin,
-              light.triggerState == pinState.HIGH ? pinState.LOW : pinState.HIGH
-            );
             light.timerOn = false;
+            output.set(light.pin, invert(light.triggerState)).catch(report);
           }
         }
       }
     });
   }, 60 * 1000);
 
-  process.on("SIGTERM", () => {
-    console.log("Exiting");
-    providers[providerType.i2c].close();
-    providers[providerType.gpio].close();
-  });
+  /// SHUTDOWN: release every GPIO line and relay, then exit.
+  let shuttingDown = false;
+  const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`Exiting (${signal})`);
+    clearInterval(intervalID);
+    server.close();
+    await Promise.allSettled([
+      providers[providerType.i2c].close(),
+      providers[providerType.gpio].close(),
+    ]);
+    process.exit(0);
+  };
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+  process.on("SIGINT", () => void shutdown("SIGINT"));
 }
 
-main();
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

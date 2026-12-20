@@ -1,8 +1,13 @@
 {
+    "hardware": "cli",
+    "i2c": {
+        "bus": 1,
+        "address": 16
+    },
     "garageDoors": [
         {
-            "doorName": "Green",
-            "doorDescription": "Green Door",
+            "doorName": "LeftDoor",
+            "doorDescription": "Left Door",
             "inputPin": 17,
             "inputOpenDoorState": 1,
             "inputProvider": "gpio",
@@ -11,8 +16,8 @@
             "outputProvider": "i2c"
         },
         {
-            "doorName": "Yellow",
-            "doorDescription": "Yellow Door",
+            "doorName": "CenterDoor",
+            "doorDescription": "Center Door",
             "inputPin": 17,
             "inputOpenDoorState": 1,
             "inputProvider": "gpio",
@@ -21,8 +26,8 @@
             "outputProvider": "i2c"
         },
         {
-            "doorName": "Blue",
-            "doorDescription": "Blue Door",
+            "doorName": "RightDoor",
+            "doorDescription": "Right Door",
             "inputPin": 17,
             "inputOpenDoorState": 1,
             "inputProvider": "gpio",
@@ -33,8 +38,8 @@
     ],
     "lights": [
         {
-            "lightName": "Light",
-            "lightDescription": "Red Light",
+            "lightName": "FrontLights",
+            "lightDescription": "Front Lights",
             "pin": 6,
             "triggerState": 1,
             "provider": "gpio",

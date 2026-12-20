@@ -29,7 +29,7 @@ Done 2026-12-19 (subagent; reviewed). Not type-checked yet, because `Server/node
 - [x] `.gitignore`: `.env.local`, `Client/.env.local`, `Server/devices.json`, `Server/admins.json`, `Server/data/`, `Server/data.dev/`, `Server/dist/`.
 - [ ] Before any future push: keep the real domain out of commits (`.env.local` / secure store only).
       Checked 2026-12-19: the old key and the domain appear nowhere in the project now.
-- Leftovers for later steps: `cors()` is still in `index.ts` (removed in 1e); the Client still has `"web"` config blocks (removed in 1f).
+- Leftovers were cleared later: `cors()` was removed in 1e and the Client's `"web"` blocks in 1f.
 
 ## 1. Platform and package updates
 Decisions (2026-12-19):
@@ -98,31 +98,44 @@ firmware pre-staging. SSH uses passwords, so there were no keys to copy. The pin
   - device permissions: mdev rules at the top of `/etc/mdev.conf` (or a udev rule if udev is in use) for `gpiochip*` → `gpio` and `i2c-*` → `i2c`, mode 0660
   - system user `garage` (no login shell, home `/opt/garage`) in `gpio` and `i2c`; nothing runs as root
   - read-only checks as `garage`: Node version, `gpiodetect`, `gpioget` on GPIO 17, `i2cdetect` finds `0x10`. It never moves a door.
-- [ ] Run `setup_alpine.sh` on the Pi; reboot if it asks, then run it again until it finishes with no warnings.
+- [x] Ran `setup_alpine.sh` on the Pi (2026-12-20): finished clean, no reboot needed.
 - [x] Front Lights relay on **GPIO 6** switches with `doas gpioset -c gpiochip0 6=1` / `6=0` on Alpine (2026-12-19; needed the community repo enabled for `libgpiod`).
 - [x] **I2C door relays work** on Alpine (2026-12-19): `dtparam=i2c_arm=on` in `/boot/usercfg.txt`, `i2c-dev` in `/etc/modules`,
       board found at `0x10` on bus 1, and `i2cset -y 1 0x10 <0x01|0x02|0x03> 0xff`, `sleep 1`, then `… 0x00` moved each door.
-- [ ] Manual check that `garage` can **write** too (the script only reads): `su -s /bin/sh -c 'gpioset -c gpiochip0 6=1' garage` (Ctrl-C).
+- [x] Manual check that `garage` can **write** too: `gpioset -c gpiochip0 6=1` / `6=0` as `garage` switched the lights (2026-12-20).
 - [ ] Twice a year: upgrade Alpine to the next release (community-repo packages are only supported until the next release; Node in main gets ~2 years).
 
 ### 1d. Hardware layer: command-line tools instead of rpio
-- [x] Removed `rpio` from `Server/package.json` (2026-12-19). **The Server won't build** until the CLI providers below replace
-      `gpioProvider.ts`, `i2cProvider.ts` and the `rpio.msleep` in `garageService.ts`.
+**Done 2026-12-20 (subagent), verified on Windows only:** `tsc` clean, mock smoke test OK, and the `gpioset` spawn/kill/restart
+logic exercised with a fake `gpioset`. **Not yet run against the real tools on the Pi.** The provider interface is now async
+(Promise-returning `set`/`get`/`enable_*`). Unsigned `/api/*` routes are mounted **only** with mock hardware or `GARAGE_UNSIGNED_API=1`
+(for hand tests on the LAN); step 3 replaces that gate with signing. `config.json` door/light names now match the real install
+(`LeftDoor`/`CenterDoor`/`RightDoor`, `FrontLights`).
+- [x] Removed `rpio` from `Server/package.json` (2026-12-19). `gpioProvider.ts`/`i2cProvider.ts` deleted 2026-12-20; no `rpio` left anywhere.
 - [ ] Archive the `JesseRedfield/node-rpio` fork on GitHub (Settings → Danger Zone → Archive), done by you.
-- [ ] **Rule: no native dependencies in `Server/`.** The build happens on Windows (`tsc`), and the Pi gets plain JS plus `npm ci --omit=dev`.
-- [ ] `cliGpioProvider.ts` (libgpiod 2.x):
+- [x] **Rule: no native dependencies in `Server/`.** The build happens on Windows (`tsc`), and the Pi gets plain JS plus `npm ci --omit=dev`.
+      Checked 2026-12-20: the production tree is pure JS (no `.node`/`binding.gyp`); only dev-only `tsx` → `esbuild` has a native binary.
+- [ ] Run on the Pi: `npm ci --omit=dev`, `GARAGE_UNSIGNED_API=1 node dist/index.js` as `garage`, then status / light toggle / one door
+      press via `curl`, and check that SIGTERM releases GPIO 6 (`gpioinfo` shows it unused) and leaves no `gpioset` behind.
+- [x] `cliGpioProvider.ts` (libgpiod 2.x) (2026-12-20; inputs poll `gpioget` with a 300 ms cache, no `gpiomon`; output `gpioset`
+      children are serialised per pin, auto-restarted after an unexpected exit, released on SIGTERM/SIGINT):
   - **Input (door sensor, GPIO 17):** `gpioget -c gpiochip0 17`, or one long-running `gpiomon -c gpiochip0 17`
     for instant open/close events instead of polling.
   - **Output (light, GPIO 6):** v2 `gpioset` holds the line only while it runs. Keep one `gpioset -c gpiochip0 6=<v>` child per output;
     to change the value, kill it and start a new one. Handle child exits and restart cleanly on `SIGTERM`.
   - Light state resets when the service restarts. Fine; the schedule re-applies it.
-- [ ] `cliI2cProvider.ts` for the EP-0099: `i2cset -y 1 0x10 <0x01–0x04> <0x00|0xFF>`.
+- [x] `cliI2cProvider.ts` for the EP-0099: `i2cset -y 1 0x10 <0x01–0x04> <0x00|0xFF>`.
       Arguments come only from validated config numbers, never from request text.
       Tidy the old `0x255` "no address" sentinel (it's 597, not a byte; use `null` and reject unknown relays).
-- [ ] All calls through one `runTool(cmd, args)` helper: `execFile`, fixed binary paths, a timeout, and stderr to the log.
-- [ ] Replace `rpio.msleep(1000)` in the trigger route with `await sleep(1000)` (non-blocking), plus a per-door debounce of only ~2 s
+      (2026-12-20: bus/address from `config.json` `"i2c"`, default 1 / 0x10; relays released at startup and on shutdown.)
+- [x] All calls through one `runTool(cmd, args)` helper: `execFile`, fixed binary paths, a timeout, and stderr to the log.
+      (2026-12-20: `Server/runTool.ts`, 5 s timeout; paths overridable via `config.json` `"tools"`, absolute only. The long-running
+      `gpioset` uses `spawn` with the same fixed path.) `config.ts` now validates every pin, relay, state, name and path at load.
+- [x] Replace `rpio.msleep(1000)` in the trigger route with `await sleep(1000)` (non-blocking), plus a per-door debounce of only ~2 s
       (just enough to swallow an accidental double-tap), so quick repeated presses, like re-closing after the dog trips the beam, still work.
-- [ ] `mockProvider.ts` for dev on Windows (step 4). Pick the provider from config: `"hardware": "cli" | "mock"`.
+      (2026-12-20: a press within 2 s of the last accepted one returns `{"result":"debounced"}`; verified in the mock smoke test.)
+- [x] `mockProvider.ts` for dev on Windows (step 4). Pick the provider from config: `"hardware": "cli" | "mock"`.
+      (2026-12-20: `--mock` flag > `GARAGE_HARDWARE` env var > `config.json` `"hardware"` > `"cli"`; `npm run dev` passes `--mock`.)
 - [x] `Tools/setup_alpine.sh` replaces `Tools/setup_pi.sh` for the post-install part of 1c (see above).
 - [ ] Delete `Tools/setup_pi.sh` (Raspbian-specific, `/dev/mem`, `kmem`) once the Pi runs the new server.
 
@@ -130,14 +143,20 @@ firmware pre-staging. SSH uses passwords, so there were no keys to copy. The pin
 **Node target: 26 everywhere** (decided 2026-12-19). That's what Alpine 3.25 ships on the Pi (`nodejs` 26.15.0 in main), and it's the
 current LTS line. Use Node 26 LTS on Windows for builds and dev too (Expo SDK 58 supports `^26`). Pinned by `.nvmrc` (`26`)
 and `"engines": { "node": "^26.0.0" }` in `Server/package.json`; `@types/node` ~26 to match.
-- [ ] `express` 4.17 → **5.x** (catches errors from async route handlers; mind the new route-path syntax).
-- [ ] Remove `cors` (not needed once CORS is off), add `helmet` and `express-rate-limit`. Check that each is pure JS.
-- [ ] `typescript` 4.6 → 5.x; `@types/node` **26**; `@types/express` 5.
-- [ ] Add `tsx` for the missing `npm run dev` script.
+**Done 2026-12-20 (subagent):** `npm install` with Node 26.15.1 / npm 11.21.3, `tsc` clean, `npm audit` 0 vulnerabilities,
+mock smoke test OK (`npm run build` + `node dist/index.js --mock`, and `npm run dev`). Scripts: `build`, `start`, `dev`, `typecheck`.
+`tsconfig.json`: `target`/`lib` es2024, `module`/`moduleResolution` nodenext (still CommonJS output), `types: ["node"]`, output in `dist/`.
+- [x] `express` 4.17 → **5.x** (catches errors from async route handlers; mind the new route-path syntax). → `^5.3.0`; generic 500 handler.
+- [x] Remove `cors` (not needed once CORS is off), add `helmet` and `express-rate-limit`. Check that each is pure JS.
+      → `helmet` `^9.0.0` (no deps), `express-rate-limit` `^8.7.6` (deps `debug`, `ip-address`: pure JS); 120 req/min per IP for now.
+- [x] `typescript` 4.6 → 5.x; `@types/node` **26**; `@types/express` 5. → `typescript` `~6.0.3` (same as the Client; 7.x not used),
+      `@types/node` `~26.6.12`, `@types/express` `^5.0.6`.
+- [x] Add `tsx` for the missing `npm run dev` script. → `tsx` `^4.23.16`, `"dev": "tsx watch index.ts --mock"`.
+      npm 11 skips `esbuild`'s postinstall (not in `allowScripts`); tsx works anyway via the `@esbuild/win32-x64` package.
 - [ ] For the admin panel (step 6): `otpauth` (TOTP), `qrcode` (pairing QR codes and the TOTP setup QR), `cookie-parser`,
       `suncalc` (sunset/sunrise). All pure JS.
       Password hashing uses built-in `crypto.scrypt`.
-- [ ] `npm audit` clean, lockfile regenerated.
+- [x] `npm audit` clean, lockfile regenerated. (2026-12-20: fresh `package-lock.json`, 0 vulnerabilities, with and without `--omit=dev`.)
 
 ### 1f. Client packages
 **Ported 2026-12-19 to Expo SDK 58** (expo 58.1.4, React 19.3.0, React Native 0.88.2, TypeScript ~6.0.3, versions from the
